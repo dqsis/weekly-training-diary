@@ -57,7 +57,9 @@ def week_bounds(arg, today=None):
 def fetch(athlete, key, oldest, newest):
     url = f'{API}/athlete/{athlete}/activities?oldest={oldest}&newest={newest}'
     auth = base64.b64encode(f'API_KEY:{key}'.encode()).decode()
-    req = urllib.request.Request(url, headers={'Authorization': f'Basic {auth}', 'Accept': 'application/json'})
+    headers = {'Authorization': f'Basic {auth}', 'Accept': 'application/json',
+               'User-Agent': 'training-cli/1.0'}   # Cloudflare in front of intervals.icu blocks Python's default UA
+    req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             return json.load(r)
