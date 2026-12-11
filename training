@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""training — this week's workouts from intervals.icu, as Markdown for the weekly review.
+
+  training              this ISO week (Mon–Sun)
+  training last         last week
+  training 2026-W50     a given ISO week
+  training ... --raw    print the API's raw JSON for that week (to check field names)
+
+Garmin syncs workouts to intervals.icu; this reads them back with a personal API key.
+Credentials: ~/.config/intervals/credentials (chmod 600), two lines:
+  INTERVALS_ATHLETE_ID=i123456
+  INTERVALS_API_KEY=...
+Standard library only.
+"""
+import base64, datetime as dt, json, os, re, stat, sys, urllib.error, urllib.request
+
+CREDS = os.path.expanduser('~/.config/intervals/credentials')
+API = 'https://intervals.icu/api/v1'
+
+
+def die(msg):
+    print(f'training: {msg}', file=sys.stderr)
+    sys.exit(1)
+
+
+def credentials():
+    if not os.path.exists(CREDS):
+        die(f'no credentials file. Create {CREDS} with INTERVALS_ATHLETE_ID=... and INTERVALS_API_KEY=... (chmod 600).')
+    if os.stat(CREDS).st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        die(f'{CREDS} is readable by others. Run: chmod 600 {CREDS}')
+    vals = {}
+    for line in open(CREDS):
+        if '=' in line and not line.lstrip().startswith('#'):
+            k, v = line.split('=', 1)
+            vals[k.strip()] = v.strip().strip('"\'')
+    key = vals.get('INTERVALS_API_KEY')
+    if not key:
+        die(f'INTERVALS_API_KEY missing in {CREDS}.')
+    return vals.get('INTERVALS_ATHLETE_ID') or '0', key   # 0 = the athlete the key belongs to
+
+
+def week_bounds(arg, today=None):
+    today = today or dt.date.today()
+    if arg in (None, 'this'):
+        y, w, _ = today.isocalendar()
+    elif arg == 'last':
+        y, w, _ = (today - dt.timedelta(days=7)).isocalendar()
+    else:
+        m = re.fullmatch(r'(\d{4})-?W(\d{1,2})', arg, re.I)
+        if not m:
+            die(f'unknown week "{arg}". Use: this, last, or YYYY-Www (e.g. 2026-W50).')
+        y, w = int(m[1]), int(m[2])
+    mon = dt.date.fromisocalendar(y, w, 1)
+    return y, w, mon, mon + dt.timedelta(days=6)
+
+
+def fetch(athlete, key, oldest, newest):
+    url = f'{API}/athlete/{athlete}/activities?oldest={oldest}&newest={newest}'
+    auth = base64.b64encode(f'API_KEY:{key}'.encode()).decode()
+    req = urllib.request.Request(url, headers={'Authorization': f'Basic {auth}', 'Accept': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            die(f'intervals.icu refused the key (HTTP {e.code}). Check the API key and athlete ID in {CREDS}.')
+        die(f'intervals.icu answered HTTP {e.code}: {e.read()[:200]!r}')
+    except urllib.error.URLError as e:
+        die(f'cannot reach intervals.icu ({e.reason}).')
+
+
+def hm(seconds):
+    if not seconds:
+        return '–'
+    m = round(seconds / 60)
+    return f'{m // 60}:{m % 60:02d}'
+
+
+def km(meters):
+    return f'{meters / 1000:.1f} km' if meters else '–'
+
+
+def num(x):
+    return str(round(x)) if isinstance(x, (int, float)) and x else '–'
+
+
+def report(acts, y, w, mon, sun):
+    acts = sorted(acts, key=lambda a: a.get('start_date_local') or '')
+    out = [f'### Training {y}-W{w:02d} ({mon:%d %b} – {sun:%d %b})', '']
+    if not acts:
+        return '\n'.join(out + ['No workouts logged.'])
+    out += ['| Day | Type | Workout | Time | Distance | Avg HR | Load |',
+            '|---|---|---|---|---|---|---|']
+    by_type, t_time, t_dist, t_load = {}, 0, 0, 0
+    for a in acts:
+        d = dt.datetime.fromisoformat(a['start_date_local']).date() if a.get('start_date_local') else None
+        secs = a.get('moving_time') or a.get('elapsed_time') or 0
+        dist = a.get('distance') or 0
+        load = a.get('icu_training_load') or 0
+        typ = a.get('type') or '?'
+        name = (a.get('name') or '').replace('|', '/')
+        out.append(f"| {d:%a %d} | {typ} | {name} | {hm(secs)} | {km(dist)} | {num(a.get('average_heartrate'))} | {num(load)} |"
+                   if d else f"| ? | {typ} | {name} | {hm(secs)} | {km(dist)} | {num(a.get('average_heartrate'))} | {num(load)} |")
+        t_time += secs; t_dist += dist; t_load += load
+        s = by_type.setdefault(typ, [0, 0])
+        s[0] += 1; s[1] += secs
+    split = ', '.join(f'{t} {n}× ({hm(s)})' for t, (n, s) in sorted(by_type.items(), key=lambda x: -x[1][1]))
+    out += ['', f'**Week:** {len(acts)} sessions, {hm(t_time)} h, {km(t_dist)}, load {num(t_load)}. {split}.']
+    return '\n'.join(out)
+
+
+def main(argv):
+    raw = '--raw' in argv
+    args = [a for a in argv if a != '--raw']
+    if args and args[0] in ('-h', '--help', 'help'):
+        print(__doc__.strip()); return
+    y, w, mon, sun = week_bounds(args[0] if args else None)
+    athlete, key = credentials()
+    acts = fetch(athlete, key, mon.isoformat(), sun.isoformat())
+    if raw:
+        print(json.dumps(acts, indent=2, ensure_ascii=False)); return
+    print(report(acts, y, w, mon, sun))
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])
