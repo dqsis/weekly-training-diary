@@ -99,15 +99,17 @@ def report(acts, y, w, mon, sun):
         secs = a.get('moving_time') or a.get('elapsed_time') or 0
         dist = a.get('distance') or 0
         load = a.get('icu_training_load') or 0
-        typ = a.get('type') or '?'
+        typ = re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', a.get('type') or '?')   # WeightTraining -> Weight Training
         name = (a.get('name') or '').replace('|', '/')
-        out.append(f"| {d:%a %d} | {typ} | {name} | {hm(secs)} | {km(dist)} | {num(a.get('average_heartrate'))} | {num(load)} |"
-                   if d else f"| ? | {typ} | {name} | {hm(secs)} | {km(dist)} | {num(a.get('average_heartrate'))} | {num(load)} |")
+        day = f'{d:%a %d}' if d else '?'
+        out.append(f"| {day} | {typ} | {name} | {hm(secs)} | {km(dist)} | {num(a.get('average_heartrate'))} | {num(load)} |")
         t_time += secs; t_dist += dist; t_load += load
         s = by_type.setdefault(typ, [0, 0])
         s[0] += 1; s[1] += secs
     split = ', '.join(f'{t} {n}× ({hm(s)})' for t, (n, s) in sorted(by_type.items(), key=lambda x: -x[1][1]))
-    out += ['', f'**Week:** {len(acts)} sessions, {hm(t_time)} h, {km(t_dist)}, load {num(t_load)}. {split}.']
+    n = len(acts)
+    parts = [f"{n} session{'s' if n != 1 else ''}", f'{hm(t_time)} h'] + ([km(t_dist)] if t_dist else []) + [f'load {num(t_load)}']
+    out += ['', f"**Week:** {', '.join(parts)}. {split}."]
     return '\n'.join(out)
 
 
