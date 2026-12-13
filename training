@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""training — this week's workouts from intervals.icu, as Markdown for the weekly review.
+"""training — a week of workouts from intervals.icu, as Markdown for a weekly review.
 
   training              this ISO week (Mon–Sun)
   training last         last week
